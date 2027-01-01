@@ -7,18 +7,22 @@
   const transitionValue = document.getElementById("transitionValue");
   const upbeatBpm = document.getElementById("upbeatBpm");
   const upbeatBpmValue = document.getElementById("upbeatBpmValue");
+  const danceBpm = document.getElementById("danceBpm");
+  const danceBpmValue = document.getElementById("danceBpmValue");
   const canonBpm = document.getElementById("canonBpm");
   const canonBpmValue = document.getElementById("canonBpmValue");
+  const beatDropLabel = document.getElementById("beatDropLabel");
   const tapTempo = document.getElementById("tapTempo");
   const tapHint = document.getElementById("tapHint");
   const modeButtons = Array.from(document.querySelectorAll("[data-mode]"));
 
   const MODE_LABELS = {
     standby: "Standby",
-    upbeat: "Upbeat Strobe",
-    transition: "Auto Transition: Upbeat → Canon in D",
+    torch: "1. Full On",
+    dance: "2. Dancing Lights (Violin)",
+    upbeat: "3. Beat Drop",
+    transition: "Auto Transition: Beat Drop → Canon in D",
     canon: "Canon in D",
-    torch: "Solid Torch",
     blackout: "Blackout",
   };
 
@@ -43,8 +47,13 @@
     transitionValue.textContent = `${state.transitionSeconds}s`;
     upbeatBpm.value = String(state.upbeatBpm);
     upbeatBpmValue.textContent = String(state.upbeatBpm);
+    danceBpm.value = String(state.danceBpm);
+    danceBpmValue.textContent = String(state.danceBpm);
     canonBpm.value = String(state.canonBpm);
     canonBpmValue.textContent = String(state.canonBpm);
+    if (beatDropLabel) {
+      beatDropLabel.textContent = `Beat Drop (${state.upbeatBpm} BPM)`;
+    }
     applyingRemote = false;
 
     if (state.mode === "transition" && state.transitionEndsAt) {
@@ -81,10 +90,22 @@
 
   upbeatBpm.addEventListener("input", () => {
     upbeatBpmValue.textContent = upbeatBpm.value;
+    if (beatDropLabel) {
+      beatDropLabel.textContent = `Beat Drop (${upbeatBpm.value} BPM)`;
+    }
   });
   upbeatBpm.addEventListener("change", () => {
     if (!applyingRemote) {
       patch({ upbeatBpm: Number(upbeatBpm.value) });
+    }
+  });
+
+  danceBpm.addEventListener("input", () => {
+    danceBpmValue.textContent = danceBpm.value;
+  });
+  danceBpm.addEventListener("change", () => {
+    if (!applyingRemote) {
+      patch({ danceBpm: Number(danceBpm.value) });
     }
   });
 

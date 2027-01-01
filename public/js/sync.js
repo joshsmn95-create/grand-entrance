@@ -8,6 +8,7 @@
   let pollTimer = null;
   let pingTimer = null;
   let connected = false;
+  let clockReady = false;
 
   function serverNow() {
     return Date.now() + offsetMs;
@@ -19,23 +20,48 @@
     }
   }
 
+  function applyClockSample(offset, weight) {
+    if (!clockReady) {
+      offsetMs = offset;
+      clockReady = true;
+      return;
+    }
+    offsetMs = offsetMs * (1 - weight) + offset * weight;
+  }
+
   function applyState(next) {
     if (!next) return;
     if (state && next.version < state.version && next.guestCount === state.guestCount) {
       return;
     }
+    const previousGuests = state ? state.guestCount : next.guestCount;
     state = next;
+    if (role === "control" && typeof previousGuests === "number" && next.guestCount == null) {
+      state.guestCount = previousGuests;
+    }
     if (typeof next.serverTime === "number") {
       const rttGuess = 40;
       const sample = next.serverTime - Date.now() + rttGuess / 2;
-      offsetMs = offsetMs === 0 ? sample : offsetMs * 0.8 + sample * 0.2;
+      applyClockSample(sample, clockReady ? 0.2 : 1);
     }
     emit();
   }
 
-  async function sampleClock() {
+  function applyGuestCount(count) {
+    if (!state || typeof count !== "number") {
+      return;
+    }
+    if (state.guestCount === count) {
+      return;
+    }
+    state = Object.assign({}, state, { guestCount: count });
+    emit();
+  }
+
+  async function sampleClock(rounds) {
     const samples = [];
-    for (let i = 0; i < 5; i += 1) {
+    const total = Math.max(1, rounds || 2);
+    for (let i = 0; i < total; i += 1) {
       const t0 = Date.now();
       const res = await fetch("/api/time", { cache: "no-store" });
       const body = await res.json();
@@ -45,7 +71,7 @@
       samples.push({ rtt, offset: serverTime - (t0 + t3) / 2 });
     }
     samples.sort((a, b) => a.rtt - b.rtt);
-    offsetMs = samples[0].offset;
+    applyClockSample(samples[0].offset, clockReady ? 0.35 : 1);
     emit();
   }
 
@@ -81,10 +107,13 @@
       if (message.type === "welcome" || message.type === "state") {
         applyState(message.state);
       }
+      if (message.type === "guests") {
+        applyGuestCount(message.guestCount);
+      }
       if (message.type === "pong" && typeof message.serverTime === "number" && typeof message.t === "number") {
         const t3 = Date.now();
         const offset = message.serverTime - (message.t + t3) / 2;
-        offsetMs = offsetMs * 0.7 + offset * 0.3;
+        applyClockSample(offset, 0.3);
       }
     });
 
@@ -92,7 +121,7 @@
       connected = false;
       emit();
       clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(connect, 800);
+      reconnectTimer = setTimeout(connect, 700 + Math.random() * 1400);
     });
 
     socket.addEventListener("error", () => {
@@ -102,22 +131,22 @@
 
   function start(nextRole) {
     role = nextRole || "guest";
-    sampleClock().catch(() => {});
+    sampleClock(2).catch(() => {});
     fetchState().catch(() => {});
     connect();
     clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (!connected) {
         fetchState().catch(() => {});
+        sampleClock(1).catch(() => {});
       }
-      sampleClock().catch(() => {});
     }, 8000);
     clearInterval(pingTimer);
     pingTimer = setInterval(() => {
       if (socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: "ping", t: Date.now() }));
       }
-    }, 4000);
+    }, 5000);
   }
 
   async function sendControl(patch) {

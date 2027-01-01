@@ -8,7 +8,8 @@ import { ClientRole, ControlPatch, isShowMode } from "./types";
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
-const HEARTBEAT_MS = 15000;
+const HEARTBEAT_MS = 20000;
+const GUEST_COUNT_DEBOUNCE_MS = 750;
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
 
 interface ClientMeta {
@@ -19,14 +20,35 @@ interface ClientMeta {
 const store = new ShowStore();
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({
+  server,
+  path: "/ws",
+  perMessageDeflate: false,
+  maxPayload: 8 * 1024,
+});
 const clients = new Map<WebSocket, ClientMeta>();
 
+let guestCountTimer: NodeJS.Timeout | null = null;
+let lastBroadcastGuestCount = -1;
+
 app.disable("x-powered-by");
-app.use(express.json({ limit: "16kb" }));
-app.use(express.static(PUBLIC_DIR, { index: false, maxAge: 0, etag: true }));
+app.use(express.json({ limit: "8kb" }));
+app.use(
+  express.static(PUBLIC_DIR, {
+    index: false,
+    etag: true,
+    lastModified: true,
+    maxAge: "30s",
+    setHeaders(res, filePath) {
+      if (filePath.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  }),
+);
 
 function sendHtml(res: Response, file: string): void {
+  res.setHeader("Cache-Control", "no-cache");
   res.sendFile(path.join(PUBLIC_DIR, file));
 }
 
@@ -40,17 +62,41 @@ function guestCount(): number {
   return count;
 }
 
-function refreshGuestCount(): void {
-  store.setGuestCount(guestCount());
+function send(socket: WebSocket, payload: unknown): void {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+  }
 }
 
-function broadcast(payload: unknown): void {
+function broadcast(payload: unknown, role?: ClientRole): void {
   const data = JSON.stringify(payload);
-  for (const socket of clients.keys()) {
+  for (const [socket, meta] of clients) {
+    if (role && meta.role !== role) {
+      continue;
+    }
     if (socket.readyState === WebSocket.OPEN) {
       socket.send(data);
     }
   }
+}
+
+function flushGuestCount(): void {
+  guestCountTimer = null;
+  const count = guestCount();
+  store.setGuestCount(count);
+  if (count === lastBroadcastGuestCount) {
+    return;
+  }
+  lastBroadcastGuestCount = count;
+  broadcast({ type: "guests", guestCount: count }, "control");
+}
+
+function scheduleGuestCount(): void {
+  store.setGuestCount(guestCount());
+  if (guestCountTimer) {
+    return;
+  }
+  guestCountTimer = setTimeout(flushGuestCount, GUEST_COUNT_DEBOUNCE_MS);
 }
 
 function parseControlBody(body: unknown): ControlPatch {
@@ -68,6 +114,9 @@ function parseControlBody(body: unknown): ControlPatch {
   }
   if (input.upbeatBpm !== undefined) {
     patch.upbeatBpm = Number(input.upbeatBpm);
+  }
+  if (input.danceBpm !== undefined) {
+    patch.danceBpm = Number(input.danceBpm);
   }
   if (input.canonBpm !== undefined) {
     patch.canonBpm = Number(input.canonBpm);
@@ -121,7 +170,7 @@ app.get("/api/qr.svg", async (req, res) => {
       errorCorrectionLevel: "H",
       color: { dark: "#2a2118", light: "#ffffff" },
     });
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "public, max-age=60");
     res.type("image/svg+xml").status(200).send(svg);
   } catch {
     res.status(500).json({ error: "Could not render QR code" });
@@ -144,12 +193,10 @@ wss.on("connection", (socket) => {
   const meta: ClientMeta = { role: null, alive: true };
   clients.set(socket, meta);
 
-  socket.send(
-    JSON.stringify({
-      type: "welcome",
-      state: store.snapshot(),
-    }),
-  );
+  send(socket, {
+    type: "welcome",
+    state: store.snapshot(),
+  });
 
   socket.on("pong", () => {
     meta.alive = true;
@@ -167,25 +214,21 @@ wss.on("connection", (socket) => {
       const role = message.role;
       if (role === "guest" || role === "control" || role === "qr") {
         meta.role = role;
-        refreshGuestCount();
-        socket.send(
-          JSON.stringify({
-            type: "state",
-            state: store.snapshot(),
-          }),
-        );
+        if (role === "guest") {
+          scheduleGuestCount();
+        } else if (role === "control") {
+          send(socket, { type: "guests", guestCount: guestCount() });
+        }
       }
       return;
     }
 
     if (message.type === "ping") {
-      socket.send(
-        JSON.stringify({
-          type: "pong",
-          t: message.t ?? null,
-          serverTime: Date.now(),
-        }),
-      );
+      send(socket, {
+        type: "pong",
+        t: message.t ?? null,
+        serverTime: Date.now(),
+      });
       return;
     }
 
@@ -193,25 +236,35 @@ wss.on("connection", (socket) => {
       try {
         store.applyControl(parseControlBody(message));
       } catch {
-        socket.send(JSON.stringify({ type: "error", error: "Invalid control payload" }));
+        send(socket, { type: "error", error: "Invalid control payload" });
       }
     }
   });
 
   socket.on("close", () => {
+    const wasGuest = meta.role === "guest";
     clients.delete(socket);
-    refreshGuestCount();
+    if (wasGuest) {
+      scheduleGuestCount();
+    }
   });
 
   socket.on("error", () => {
+    const wasGuest = meta.role === "guest";
     clients.delete(socket);
-    refreshGuestCount();
+    if (wasGuest) {
+      scheduleGuestCount();
+    }
   });
 });
 
 const heartbeat = setInterval(() => {
+  let droppedGuest = false;
   for (const [socket, meta] of clients) {
     if (!meta.alive) {
+      if (meta.role === "guest") {
+        droppedGuest = true;
+      }
       socket.terminate();
       clients.delete(socket);
       continue;
@@ -221,7 +274,9 @@ const heartbeat = setInterval(() => {
       socket.ping();
     }
   }
-  refreshGuestCount();
+  if (droppedGuest) {
+    scheduleGuestCount();
+  }
 }, HEARTBEAT_MS);
 
 heartbeat.unref();
@@ -232,6 +287,9 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(): void {
   clearInterval(heartbeat);
+  if (guestCountTimer) {
+    clearTimeout(guestCountTimer);
+  }
   wss.close();
   server.close(() => process.exit(0));
 }

@@ -14,16 +14,19 @@
 
   const MODE_LABELS = {
     standby: "Standby",
-    upbeat: "Upbeat Strobe",
-    transition: "Upbeat → Canon in D",
+    torch: "Full On",
+    dance: "Dancing Lights",
+    upbeat: "Beat Drop",
+    transition: "Beat Drop → Canon in D",
     canon: "Canon in D",
-    torch: "Solid Torch",
     blackout: "Blackout",
   };
 
   const TORCH_TOGGLE_COOLDOWN_MS = 90;
+  const DANCE_TORCH_COOLDOWN_MS = 160;
   const TORCH_FAIL_LIMIT = 5;
   const TORCH_CAPABILITY_WAIT_MS = 150;
+  const MAX_STROBE_HZ = 2.9;
 
   let joined = false;
   let torchTrack = null;
@@ -37,11 +40,35 @@
   let torchRetrying = false;
   let wakeLock = null;
   let usingScreenFlash = true;
+  const danceSeed = loadDanceSeed();
 
   function wait(ms) {
     return new Promise((resolve) => {
       setTimeout(resolve, ms);
     });
+  }
+
+  function loadDanceSeed() {
+    const key = "grand-entrance-dance-seed";
+    try {
+      const existing = sessionStorage.getItem(key);
+      if (existing) {
+        return Number(existing) >>> 0;
+      }
+      const seed = (Math.random() * 0x100000000) >>> 0;
+      sessionStorage.setItem(key, String(seed));
+      return seed;
+    } catch {
+      return (Math.random() * 0x100000000) >>> 0;
+    }
+  }
+
+  function hash01(seed, salt) {
+    let x = (seed ^ Math.imul(salt | 0, 0x9e3779b9)) >>> 0;
+    x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+    x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+    x = (x ^ (x >>> 16)) >>> 0;
+    return x / 4294967296;
   }
 
   function isAppleMobileBrowser() {
@@ -304,13 +331,14 @@
     }
   }
 
-  function setTorch(on) {
+  function setTorch(on, cooldownMs) {
     if (!torchReady || !torchTrack || torchBusy || torchOn === on) {
       return;
     }
 
     const now = performance.now();
-    if (now - lastTorchToggleAt < TORCH_TOGGLE_COOLDOWN_MS) {
+    const waitMs = cooldownMs || TORCH_TOGGLE_COOLDOWN_MS;
+    if (now - lastTorchToggleAt < waitMs) {
       return;
     }
 
@@ -370,7 +398,13 @@
 
   function strobeOn(now, epoch, bpm) {
     const beatMs = 60000 / bpm;
-    const pulseMs = beatMs / 2;
+    let pulseMs = beatMs / 2;
+    if (1000 / pulseMs > MAX_STROBE_HZ) {
+      pulseMs = beatMs;
+    }
+    if (1000 / pulseMs > MAX_STROBE_HZ) {
+      pulseMs = 1000 / MAX_STROBE_HZ;
+    }
     const elapsed = Math.max(0, now - epoch);
     const phase = elapsed % pulseMs;
     return phase < pulseMs * 0.48;
@@ -381,6 +415,51 @@
     const elapsed = Math.max(0, now - epoch);
     const phase = (elapsed % cycleMs) / cycleMs;
     return 0.28 + 0.72 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2));
+  }
+
+  function danceTorchOn(now, epoch, bpm, seed) {
+    const beatMs = 60000 / Math.max(40, bpm);
+    const elapsed = Math.max(0, now - epoch);
+    const cycleMs = Math.max(680, beatMs * (0.88 + hash01(seed, 2) * 0.62));
+    const phaseOffset = hash01(seed, 1) * cycleMs;
+    const local = elapsed + phaseOffset;
+    const cycle = Math.floor(local / cycleMs);
+    const t = local % cycleMs;
+    const restChance = 0.26 + hash01(seed, 3) * 0.16;
+    const cycleStart = elapsed - t;
+    const ripple = 0.5 - 0.5 * Math.cos((cycleStart / (beatMs * 4) + hash01(seed, 6)) * Math.PI * 2);
+    if (hash01(seed, 20 + cycle) < restChance) {
+      return false;
+    }
+    if (ripple < 0.2 && hash01(seed, 40 + cycle) > 0.58) {
+      return false;
+    }
+
+    const offTailMs = 190;
+    const onMs = Math.max(
+      230,
+      Math.min(cycleMs - offTailMs - 40, cycleMs * (0.34 + hash01(seed, 5) * 0.24)),
+    );
+    const maxStart = Math.max(0, cycleMs - offTailMs - onMs);
+    const startMs = hash01(seed, 4) * maxStart;
+    return t >= startMs && t < startMs + onMs;
+  }
+
+  function danceScreenLevel(now, epoch, bpm, seed) {
+    const beatMs = 60000 / Math.max(40, bpm);
+    const elapsed = Math.max(0, now - epoch);
+    const t = elapsed / 1000;
+    const phase = ((elapsed + hash01(seed, 1) * beatMs) % beatMs) / beatMs;
+    const swell = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+    const shimmer = 0.5 + 0.5 * Math.sin(t * (0.55 + hash01(seed, 7) * 0.7) * Math.PI * 2 + hash01(seed, 8) * Math.PI * 2);
+    const twinkle = Math.pow(
+      0.5 + 0.5 * Math.sin(t * (1.05 + hash01(seed, 9) * 1.15) * Math.PI * 2 + hash01(seed, 10) * Math.PI * 2),
+      2.4,
+    );
+    const ripple = 0.5 - 0.5 * Math.cos((elapsed / (beatMs * 3.4) + hash01(seed, 11)) * Math.PI * 2);
+    const spark = hash01(seed, 50 + Math.floor(elapsed / 180)) > 0.82 ? 0.18 : 0;
+    const level = 0.16 + 0.34 * swell + 0.22 * shimmer + 0.2 * twinkle + 0.16 * ripple + spark;
+    return Math.max(0.12, Math.min(1, level));
   }
 
   function renderLights() {
@@ -394,25 +473,41 @@
     const mode = activeMode(state, now);
     let intensity = 0;
     let color = "#fff8ea";
+    let torchShouldBeOn = false;
+    let torchCooldown = TORCH_TOGGLE_COOLDOWN_MS;
 
     if (mode === "standby") {
       intensity = 0.16 + 0.08 * (0.5 - 0.5 * Math.cos(((now - state.beatEpoch) / 4000) * Math.PI * 2));
       color = "#f3d7a1";
+      torchShouldBeOn = false;
     } else if (mode === "upbeat" || mode === "transition") {
       intensity = strobeOn(now, state.beatEpoch, state.upbeatBpm) ? 1 : 0;
       color = "#fffdf6";
+      torchShouldBeOn = intensity >= 0.55;
+    } else if (mode === "dance") {
+      const danceBpm = state.danceBpm || 55;
+      if (usingScreenFlash) {
+        intensity = danceScreenLevel(now, state.beatEpoch, danceBpm, danceSeed);
+      } else {
+        torchShouldBeOn = danceTorchOn(now, state.beatEpoch, danceBpm, danceSeed);
+        intensity = torchShouldBeOn ? 1 : 0.08;
+        torchCooldown = DANCE_TORCH_COOLDOWN_MS;
+      }
+      color = "#ffe7b8";
     } else if (mode === "canon") {
       intensity = breatheLevel(now, state.beatEpoch, state.canonBpm);
       color = "#f6d48a";
+      torchShouldBeOn = intensity >= 0.55;
     } else if (mode === "torch") {
       intensity = 1;
       color = "#fff8ea";
+      torchShouldBeOn = true;
     } else {
       intensity = 0;
+      torchShouldBeOn = false;
     }
 
-    const torchShouldBeOn = intensity >= 0.55;
-    setTorch(torchShouldBeOn);
+    setTorch(torchShouldBeOn, torchCooldown);
 
     if (usingScreenFlash) {
       document.body.classList.add("screen-flash");

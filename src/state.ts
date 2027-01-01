@@ -5,11 +5,14 @@ import {
   isShowMode,
 } from "./types";
 
-const DEFAULT_UPBEAT_BPM = 124;
+const DEFAULT_UPBEAT_BPM = 85;
+const DEFAULT_DANCE_BPM = 55;
 const DEFAULT_CANON_BPM = 64;
 const DEFAULT_TRANSITION_SECONDS = 10;
 const MIN_BPM = 40;
 const MAX_BPM = 200;
+const MIN_DANCE_BPM = 40;
+const MAX_DANCE_BPM = 80;
 const MIN_TRANSITION_SECONDS = 3;
 const MAX_TRANSITION_SECONDS = 120;
 
@@ -29,6 +32,7 @@ function asFiniteNumber(value: unknown): number | null {
 export class ShowStore {
   private mode: ShowMode = "standby";
   private upbeatBpm = DEFAULT_UPBEAT_BPM;
+  private danceBpm = DEFAULT_DANCE_BPM;
   private canonBpm = DEFAULT_CANON_BPM;
   private transitionSeconds = DEFAULT_TRANSITION_SECONDS;
   private modeStartedAt = Date.now();
@@ -41,18 +45,7 @@ export class ShowStore {
 
   snapshot(): ShowState {
     this.maybeFinishTransition();
-    return {
-      mode: this.mode,
-      upbeatBpm: this.upbeatBpm,
-      canonBpm: this.canonBpm,
-      transitionSeconds: this.transitionSeconds,
-      modeStartedAt: this.modeStartedAt,
-      beatEpoch: this.beatEpoch,
-      transitionEndsAt: this.transitionEndsAt,
-      guestCount: this.guestCount,
-      serverTime: Date.now(),
-      version: this.version,
-    };
+    return this.buildSnapshot();
   }
 
   onChange(listener: Listener): () => void {
@@ -60,19 +53,20 @@ export class ShowStore {
     return () => this.listeners.delete(listener);
   }
 
-  setGuestCount(count: number): void {
+  setGuestCount(count: number): boolean {
     const next = Math.max(0, Math.floor(count));
     if (next === this.guestCount) {
-      return;
+      return false;
     }
     this.guestCount = next;
-    this.bump();
+    return true;
   }
 
   applyControl(patch: ControlPatch): ShowState {
     this.maybeFinishTransition();
 
     const upbeatBpm = asFiniteNumber(patch.upbeatBpm);
+    const danceBpm = asFiniteNumber(patch.danceBpm);
     const canonBpm = asFiniteNumber(patch.canonBpm);
     const bpm = asFiniteNumber(patch.bpm);
     const transitionSeconds = asFiniteNumber(patch.transitionSeconds);
@@ -81,6 +75,10 @@ export class ShowStore {
 
     if (upbeatBpm !== null) {
       this.upbeatBpm = clamp(Math.round(upbeatBpm), MIN_BPM, MAX_BPM);
+      beatReset = true;
+    }
+    if (danceBpm !== null) {
+      this.danceBpm = clamp(Math.round(danceBpm), MIN_DANCE_BPM, MAX_DANCE_BPM);
       beatReset = true;
     }
     if (canonBpm !== null) {
@@ -95,11 +93,13 @@ export class ShowStore {
       );
     }
     if (bpm !== null) {
-      const rounded = clamp(Math.round(bpm), MIN_BPM, MAX_BPM);
+      const rounded = Math.round(bpm);
       if (this.mode === "canon") {
-        this.canonBpm = rounded;
+        this.canonBpm = clamp(rounded, MIN_BPM, MAX_BPM);
+      } else if (this.mode === "dance") {
+        this.danceBpm = clamp(rounded, MIN_DANCE_BPM, MAX_DANCE_BPM);
       } else {
-        this.upbeatBpm = rounded;
+        this.upbeatBpm = clamp(rounded, MIN_BPM, MAX_BPM);
       }
       beatReset = true;
     }
@@ -168,16 +168,17 @@ export class ShowStore {
 
   private bump(): void {
     this.version += 1;
-    const state = this.snapshotWithoutFinish();
+    const state = this.buildSnapshot();
     for (const listener of this.listeners) {
       listener(state);
     }
   }
 
-  private snapshotWithoutFinish(): ShowState {
+  private buildSnapshot(): ShowState {
     return {
       mode: this.mode,
       upbeatBpm: this.upbeatBpm,
+      danceBpm: this.danceBpm,
       canonBpm: this.canonBpm,
       transitionSeconds: this.transitionSeconds,
       modeStartedAt: this.modeStartedAt,
