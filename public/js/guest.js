@@ -14,16 +14,32 @@
 
   const MODE_LABELS = {
     standby: "Standby",
-    upbeat: "Upbeat Strobe",
-    transition: "Upbeat → Canon in D",
+    torch: "Full On",
+    dance: "Dancing Lights",
+    upbeat: "Beat Drop",
+    transition: "Beat Drop → Canon in D",
     canon: "Canon in D",
-    torch: "Solid Torch",
     blackout: "Blackout",
   };
 
   const TORCH_TOGGLE_COOLDOWN_MS = 90;
+  const DANCE_TORCH_COOLDOWN_MS = 180;
+  const DANCE_MIN_PULSE_MS = 180;
+  const DANCE_PATTERNS = [
+    [190, 190, 190, 280, 560, 360],
+    [680, 240, 190, 190, 190, 420],
+    [210, 200, 210, 200, 210, 320, 720, 280],
+    [760, 360, 190, 190, 200, 440],
+    [440, 540, 200, 260, 200, 620],
+    [200, 220, 500, 260, 190, 190, 190, 400],
+    [540, 220, 540, 400],
+    [190, 190, 190, 190, 660, 480],
+    [820, 280, 200, 200, 200, 360],
+    [240, 200, 240, 340, 600, 300, 190, 420],
+  ];
   const TORCH_FAIL_LIMIT = 5;
   const TORCH_CAPABILITY_WAIT_MS = 150;
+  const MAX_STROBE_HZ = 2.9;
 
   let joined = false;
   let torchTrack = null;
@@ -37,11 +53,35 @@
   let torchRetrying = false;
   let wakeLock = null;
   let usingScreenFlash = true;
+  const danceSeed = loadDanceSeed();
 
   function wait(ms) {
     return new Promise((resolve) => {
       setTimeout(resolve, ms);
     });
+  }
+
+  function loadDanceSeed() {
+    const key = "grand-entrance-dance-seed";
+    try {
+      const existing = sessionStorage.getItem(key);
+      if (existing) {
+        return Number(existing) >>> 0;
+      }
+      const seed = (Math.random() * 0x100000000) >>> 0;
+      sessionStorage.setItem(key, String(seed));
+      return seed;
+    } catch {
+      return (Math.random() * 0x100000000) >>> 0;
+    }
+  }
+
+  function hash01(seed, salt) {
+    let x = (seed ^ Math.imul(salt | 0, 0x9e3779b9)) >>> 0;
+    x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+    x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+    x = (x ^ (x >>> 16)) >>> 0;
+    return x / 4294967296;
   }
 
   function isAppleMobileBrowser() {
@@ -304,13 +344,14 @@
     }
   }
 
-  function setTorch(on) {
+  function setTorch(on, cooldownMs) {
     if (!torchReady || !torchTrack || torchBusy || torchOn === on) {
       return;
     }
 
     const now = performance.now();
-    if (now - lastTorchToggleAt < TORCH_TOGGLE_COOLDOWN_MS) {
+    const waitMs = cooldownMs || TORCH_TOGGLE_COOLDOWN_MS;
+    if (now - lastTorchToggleAt < waitMs) {
       return;
     }
 
@@ -370,7 +411,13 @@
 
   function strobeOn(now, epoch, bpm) {
     const beatMs = 60000 / bpm;
-    const pulseMs = beatMs / 2;
+    let pulseMs = beatMs / 2;
+    if (1000 / pulseMs > MAX_STROBE_HZ) {
+      pulseMs = beatMs;
+    }
+    if (1000 / pulseMs > MAX_STROBE_HZ) {
+      pulseMs = 1000 / MAX_STROBE_HZ;
+    }
     const elapsed = Math.max(0, now - epoch);
     const phase = elapsed % pulseMs;
     return phase < pulseMs * 0.48;
@@ -381,6 +428,62 @@
     const elapsed = Math.max(0, now - epoch);
     const phase = (elapsed % cycleMs) / cycleMs;
     return 0.28 + 0.72 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2));
+  }
+
+  function scaledDancePattern(seed, bpm, phrase) {
+    const pattern = DANCE_PATTERNS[Math.floor(hash01(seed, 30 + phrase) * DANCE_PATTERNS.length)];
+    const tempo = 55 / Math.max(40, Math.min(80, bpm));
+    const stretch = 0.94 + hash01(seed, 12 + phrase) * 0.18;
+    const shortest = Math.min.apply(null, pattern);
+    const scale = Math.max(tempo * stretch, DANCE_MIN_PULSE_MS / shortest);
+    return pattern.map((ms) => Math.max(DANCE_MIN_PULSE_MS, Math.round(ms * scale)));
+  }
+
+  function danceCursor(now, epoch, bpm, seed) {
+    const elapsed = Math.max(0, now - epoch);
+    let cursor = elapsed + hash01(seed, 1) * 1800;
+    let phrase = 0;
+    let pattern = scaledDancePattern(seed, bpm, phrase);
+    let cycleMs = pattern.reduce((sum, ms) => sum + ms, 0);
+
+    while (cursor >= cycleMs) {
+      cursor -= cycleMs;
+      phrase += 1;
+      pattern = scaledDancePattern(seed, bpm, phrase);
+      cycleMs = pattern.reduce((sum, ms) => sum + ms, 0);
+    }
+
+    let t = cursor;
+    for (let i = 0; i < pattern.length; i += 1) {
+      if (t < pattern[i]) {
+        return {
+          on: i % 2 === 0,
+          into: t,
+          remaining: pattern[i] - t,
+          duration: pattern[i],
+        };
+      }
+      t -= pattern[i];
+    }
+
+    return { on: false, into: 0, remaining: DANCE_MIN_PULSE_MS, duration: DANCE_MIN_PULSE_MS };
+  }
+
+  function danceTorchOn(now, epoch, bpm, seed) {
+    return danceCursor(now, epoch, bpm, seed).on;
+  }
+
+  function danceScreenLevel(now, epoch, bpm, seed) {
+    const cue = danceCursor(now, epoch, bpm, seed);
+    const fadeMs = Math.min(110, Math.max(70, cue.duration * 0.28));
+    const fadeIn = Math.min(1, cue.into / fadeMs);
+    const fadeOut = Math.min(1, cue.remaining / fadeMs);
+    const envelope = Math.min(fadeIn, fadeOut);
+    const warm = 0.9 + 0.1 * (0.5 - 0.5 * Math.cos((now / 240) + hash01(seed, 8) * Math.PI * 2));
+    if (cue.on) {
+      return 0.16 + 0.84 * envelope * warm;
+    }
+    return 0.1 + 0.08 * (1 - envelope);
   }
 
   function renderLights() {
@@ -394,25 +497,41 @@
     const mode = activeMode(state, now);
     let intensity = 0;
     let color = "#fff8ea";
+    let torchShouldBeOn = false;
+    let torchCooldown = TORCH_TOGGLE_COOLDOWN_MS;
 
     if (mode === "standby") {
       intensity = 0.16 + 0.08 * (0.5 - 0.5 * Math.cos(((now - state.beatEpoch) / 4000) * Math.PI * 2));
       color = "#f3d7a1";
+      torchShouldBeOn = false;
     } else if (mode === "upbeat" || mode === "transition") {
       intensity = strobeOn(now, state.beatEpoch, state.upbeatBpm) ? 1 : 0;
       color = "#fffdf6";
+      torchShouldBeOn = intensity >= 0.55;
+    } else if (mode === "dance") {
+      const danceBpm = state.danceBpm || 55;
+      if (usingScreenFlash) {
+        intensity = danceScreenLevel(now, state.beatEpoch, danceBpm, danceSeed);
+      } else {
+        torchShouldBeOn = danceTorchOn(now, state.beatEpoch, danceBpm, danceSeed);
+        intensity = torchShouldBeOn ? 1 : 0.08;
+        torchCooldown = DANCE_TORCH_COOLDOWN_MS;
+      }
+      color = "#ffe7b8";
     } else if (mode === "canon") {
       intensity = breatheLevel(now, state.beatEpoch, state.canonBpm);
       color = "#f6d48a";
+      torchShouldBeOn = intensity >= 0.55;
     } else if (mode === "torch") {
       intensity = 1;
       color = "#fff8ea";
+      torchShouldBeOn = true;
     } else {
       intensity = 0;
+      torchShouldBeOn = false;
     }
 
-    const torchShouldBeOn = intensity >= 0.55;
-    setTorch(torchShouldBeOn);
+    setTorch(torchShouldBeOn, torchCooldown);
 
     if (usingScreenFlash) {
       document.body.classList.add("screen-flash");

@@ -3,6 +3,7 @@ export type ShowMode =
   | "upbeat"
   | "transition"
   | "canon"
+  | "dance"
   | "torch"
   | "blackout";
 
@@ -11,6 +12,7 @@ export type ClientRole = "guest" | "control" | "qr";
 export interface ShowState {
   mode: ShowMode;
   upbeatBpm: number;
+  danceBpm: number;
   canonBpm: number;
   transitionSeconds: number;
   modeStartedAt: number;
@@ -24,6 +26,7 @@ export interface ShowState {
 export interface ControlPatch {
   mode?: ShowMode;
   upbeatBpm?: number;
+  danceBpm?: number;
   canonBpm?: number;
   transitionSeconds?: number;
   bpm?: number;
@@ -34,6 +37,7 @@ export const SHOW_MODES: ShowMode[] = [
   "upbeat",
   "transition",
   "canon",
+  "dance",
   "torch",
   "blackout",
 ];

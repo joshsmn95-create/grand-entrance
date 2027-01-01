@@ -31,35 +31,72 @@
         <p id="countdown" class="countdown hidden"></p>
       </section>
 
-      <section class="modes">
-        <button class="mode-btn" data-mode="standby" type="button">Standby</button>
-        <button class="mode-btn" data-mode="upbeat" type="button">Upbeat Strobe</button>
-        <button class="mode-btn" data-mode="transition" type="button">
-          Auto Transition: Upbeat → Canon in D
+      <section class="sequence">
+        <p class="label">Entrance sequence</p>
+        <p class="sequence-hint">Tap 1 → 2 → 3 → 4 as Bittersweet Symphony builds.</p>
+        <button class="mode-btn sequence-btn" data-mode="torch" type="button">
+          <span class="seq-num">1</span>
+          <span class="seq-copy">
+            <strong>Full On</strong>
+            <small>Steady full brightness</small>
+          </span>
         </button>
-        <button class="mode-btn" data-mode="canon" type="button">Canon in D</button>
-        <button class="mode-btn" data-mode="torch" type="button">Solid Torch</button>
-        <button class="mode-btn dark" data-mode="blackout" type="button">Blackout</button>
+        <button class="mode-btn sequence-btn" data-mode="dance" type="button">
+          <span class="seq-num">2</span>
+          <span class="seq-copy">
+            <strong>Dancing Lights</strong>
+            <small>Playful violin twinkle, lower BPM</small>
+          </span>
+        </button>
+        <button class="mode-btn sequence-btn dark" data-mode="blackout" type="button">
+          <span class="seq-num">3</span>
+          <span class="seq-copy">
+            <strong>Blackout (1s cue)</strong>
+            <small>Instant pitch-black before the drop</small>
+          </span>
+        </button>
+        <button class="mode-btn sequence-btn beat-drop" data-mode="upbeat" type="button">
+          <span class="seq-num">4</span>
+          <span class="seq-copy">
+            <strong id="beatDropLabel">Beat Drop (85 BPM)</strong>
+            <small>Upbeat strobe on the groove</small>
+          </span>
+        </button>
       </section>
 
-      <section class="panel">
-        <label class="label" for="transitionSeconds">Transition countdown (seconds)</label>
-        <div class="row">
-          <input id="transitionSeconds" type="range" min="3" max="60" value="10" />
-          <strong id="transitionValue">10s</strong>
+      <section class="modes">
+        <p class="label">Other cues</p>
+        <div class="mode-grid">
+          <button class="mode-btn" data-mode="standby" type="button">Standby</button>
+          <button class="mode-btn dark" data-mode="blackout" type="button">Blackout</button>
+          <button class="mode-btn" data-mode="canon" type="button">Canon in D</button>
+          <button class="mode-btn" data-mode="transition" type="button">
+            Auto: Beat Drop → Canon
+          </button>
         </div>
       </section>
 
       <section class="panel">
-        <label class="label" for="upbeatBpm">Upbeat BPM</label>
+        <label class="label" for="danceBpm">Dancing Lights BPM</label>
         <div class="row">
-          <input id="upbeatBpm" type="range" min="40" max="200" value="124" />
-          <strong id="upbeatBpmValue">124</strong>
+          <input id="danceBpm" type="range" min="40" max="80" value="55" />
+          <strong id="danceBpmValue">55</strong>
         </div>
+        <label class="label" for="upbeatBpm">Beat Drop BPM</label>
+        <div class="row">
+          <input id="upbeatBpm" type="range" min="40" max="200" value="85" />
+          <strong id="upbeatBpmValue">85</strong>
+        </div>
+        <p class="hint">Default 85 BPM keeps the strobe under 3 flashes per second.</p>
         <label class="label" for="canonBpm">Canon in D BPM</label>
         <div class="row">
           <input id="canonBpm" type="range" min="40" max="200" value="64" />
           <strong id="canonBpmValue">64</strong>
+        </div>
+        <label class="label" for="transitionSeconds">Transition countdown (seconds)</label>
+        <div class="row">
+          <input id="transitionSeconds" type="range" min="3" max="60" value="10" />
+          <strong id="transitionValue">10s</strong>
         </div>
         <button id="tapTempo" class="tap-btn" type="button">Tap Tempo</button>
         <p id="tapHint" class="hint">Tap along with the song. Tempo applies to the active beat.</p>
