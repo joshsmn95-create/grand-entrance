@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0908" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Joshuva &amp; Anmariya — Grand Entrance</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/shared.css" />
+    <link rel="stylesheet" href="/css/guest.css" />
+  </head>
+  <body>
+    <div id="flash" class="flash" aria-hidden="true"></div>
+    <div id="hudOverlay" class="hud-overlay hidden" aria-live="polite">
+      <p id="overlayMode" class="overlay-mode">Standby</p>
+      <p id="overlayStatus" class="overlay-status">Synced with the ballroom</p>
+    </div>
+
+    <main class="stage" id="stage">
+      <p class="eyebrow">January 9, 2027</p>
+      <h1 class="script">Joshuva &amp; Anmariya</h1>
+      <p class="subtitle">Grand Entrance</p>
+      <div class="ornament" aria-hidden="true"></div>
+      <p class="lede">
+        Hold your phone high. When the lights begin, we will all shine together.
+      </p>
+
+      <button id="joinBtn" class="join-btn" type="button">
+        Tap to Join the Light Show
+      </button>
+
+      <section id="livePanel" class="live-panel hidden" aria-live="polite">
+        <p id="modeLabel" class="mode-label">Standby</p>
+        <p id="statusLine" class="status-line">Connecting…</p>
+        <p id="syncLine" class="sync-line">Syncing clocks with the ballroom…</p>
+      </section>
+    </main>
+
+    <script src="/js/sync.js"></script>
+    <script src="/js/guest.js"></script>
+  </body>
+</html>

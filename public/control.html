@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0908" />
+    <title>MC Controller — Joshuva &amp; Anmariya</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/shared.css" />
+    <link rel="stylesheet" href="/css/control.css" />
+  </head>
+  <body>
+    <main class="console">
+      <header class="top">
+        <div>
+          <p class="eyebrow">MC / DJ Controller</p>
+          <h1 class="script">Grand Entrance</h1>
+        </div>
+        <a class="qr-link" href="/qr">Table QR</a>
+      </header>
+
+      <section class="guest-card">
+        <p class="label">Live guests connected</p>
+        <p id="guestCount" class="guest-count">0</p>
+        <p id="connStatus" class="conn">Connecting…</p>
+      </section>
+
+      <section class="now">
+        <p class="label">Current mode</p>
+        <p id="currentMode" class="current-mode">Standby</p>
+        <p id="countdown" class="countdown hidden"></p>
+      </section>
+
+      <section class="modes">
+        <button class="mode-btn" data-mode="standby" type="button">Standby</button>
+        <button class="mode-btn" data-mode="upbeat" type="button">Upbeat Strobe</button>
+        <button class="mode-btn" data-mode="transition" type="button">
+          Auto Transition: Upbeat → Canon in D
+        </button>
+        <button class="mode-btn" data-mode="canon" type="button">Canon in D</button>
+        <button class="mode-btn" data-mode="torch" type="button">Solid Torch</button>
+        <button class="mode-btn dark" data-mode="blackout" type="button">Blackout</button>
+      </section>
+
+      <section class="panel">
+        <label class="label" for="transitionSeconds">Transition countdown (seconds)</label>
+        <div class="row">
+          <input id="transitionSeconds" type="range" min="3" max="60" value="10" />
+          <strong id="transitionValue">10s</strong>
+        </div>
+      </section>
+
+      <section class="panel">
+        <label class="label" for="upbeatBpm">Upbeat BPM</label>
+        <div class="row">
+          <input id="upbeatBpm" type="range" min="40" max="200" value="124" />
+          <strong id="upbeatBpmValue">124</strong>
+        </div>
+        <label class="label" for="canonBpm">Canon in D BPM</label>
+        <div class="row">
+          <input id="canonBpm" type="range" min="40" max="200" value="64" />
+          <strong id="canonBpmValue">64</strong>
+        </div>
+        <button id="tapTempo" class="tap-btn" type="button">Tap Tempo</button>
+        <p id="tapHint" class="hint">Tap along with the song. Tempo applies to the active beat.</p>
+      </section>
+    </main>
+
+    <script src="/js/sync.js"></script>
+    <script src="/js/control.js"></script>
+  </body>
+</html>

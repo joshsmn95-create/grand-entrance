@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Light Up the Grand Entrance — Joshuva &amp; Anmariya</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/shared.css" />
+    <link rel="stylesheet" href="/css/qr.css" />
+  </head>
+  <body>
+    <div class="toolbar no-print">
+      <a href="/control">Back to controller</a>
+      <div class="actions">
+        <button id="printBtn" type="button">Print / Save PDF</button>
+        <button id="downloadBtn" type="button">Download PNG</button>
+      </div>
+    </div>
+
+    <article class="card" id="card">
+      <p class="eyebrow">January 9, 2027</p>
+      <h1 class="script">Light Up the Grand Entrance</h1>
+      <p class="names">Joshuva &amp; Anmariya</p>
+      <div class="ornament" aria-hidden="true"></div>
+      <p class="invite">Scan to join the synced phone light show</p>
+      <div class="qr-wrap">
+        <img id="qrImage" alt="QR code to join the grand entrance light show" width="720" height="720" />
+      </div>
+      <p id="joinUrl" class="url"></p>
+      <p class="hint">Open the camera, tap the link, then tap Join. Raise your light for the entrance.</p>
+    </article>
+
+    <script src="/js/qr.js"></script>
+  </body>
+</html>
