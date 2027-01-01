@@ -6,7 +6,7 @@ No guest login. No external database. Show state stays in memory on one Render F
 
 ## Routes
 
-- `/` — Guest light show. Tap to join, then the rear flashlight blinks when the browser allows it. iPhone and other unsupported browsers use a full-screen champagne flash instead.
+- `/` — Guest light show. Tap to join, then the rear flashlight blinks when the browser allows it. iPhone and other unsupported browsers use a full-screen champagne flash instead. If the phone falls back to screen flash, guests can tap **Try Back Flashlight** to request the rear LED again.
 - `/control` — MC / DJ controller with live guest count, show modes, BPM, tap tempo, and the auto transition from Upbeat Strobe into Canon in D.
 - `/qr` — Printable table card. The QR code is built from `window.location.origin` and points at `/`.
 
