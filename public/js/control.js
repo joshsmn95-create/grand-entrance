@@ -19,11 +19,11 @@
   const MODE_LABELS = {
     standby: "Standby",
     torch: "1. Full On",
-    dance: "2. Dancing Lights (Violin)",
-    upbeat: "3. Beat Drop",
+    dance: "2. Dancing Lights",
+    blackout: "3. Blackout (1s cue)",
+    upbeat: "4. Beat Drop",
     transition: "Auto Transition: Beat Drop → Canon in D",
     canon: "Canon in D",
-    blackout: "Blackout",
   };
 
   let tapTimes = [];

@@ -23,7 +23,20 @@
   };
 
   const TORCH_TOGGLE_COOLDOWN_MS = 90;
-  const DANCE_TORCH_COOLDOWN_MS = 160;
+  const DANCE_TORCH_COOLDOWN_MS = 180;
+  const DANCE_MIN_PULSE_MS = 180;
+  const DANCE_PATTERNS = [
+    [190, 190, 190, 280, 560, 360],
+    [680, 240, 190, 190, 190, 420],
+    [210, 200, 210, 200, 210, 320, 720, 280],
+    [760, 360, 190, 190, 200, 440],
+    [440, 540, 200, 260, 200, 620],
+    [200, 220, 500, 260, 190, 190, 190, 400],
+    [540, 220, 540, 400],
+    [190, 190, 190, 190, 660, 480],
+    [820, 280, 200, 200, 200, 360],
+    [240, 200, 240, 340, 600, 300, 190, 420],
+  ];
   const TORCH_FAIL_LIMIT = 5;
   const TORCH_CAPABILITY_WAIT_MS = 150;
   const MAX_STROBE_HZ = 2.9;
@@ -417,49 +430,60 @@
     return 0.28 + 0.72 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2));
   }
 
-  function danceTorchOn(now, epoch, bpm, seed) {
-    const beatMs = 60000 / Math.max(40, bpm);
+  function scaledDancePattern(seed, bpm, phrase) {
+    const pattern = DANCE_PATTERNS[Math.floor(hash01(seed, 30 + phrase) * DANCE_PATTERNS.length)];
+    const tempo = 55 / Math.max(40, Math.min(80, bpm));
+    const stretch = 0.94 + hash01(seed, 12 + phrase) * 0.18;
+    const shortest = Math.min.apply(null, pattern);
+    const scale = Math.max(tempo * stretch, DANCE_MIN_PULSE_MS / shortest);
+    return pattern.map((ms) => Math.max(DANCE_MIN_PULSE_MS, Math.round(ms * scale)));
+  }
+
+  function danceCursor(now, epoch, bpm, seed) {
     const elapsed = Math.max(0, now - epoch);
-    const cycleMs = Math.max(680, beatMs * (0.88 + hash01(seed, 2) * 0.62));
-    const phaseOffset = hash01(seed, 1) * cycleMs;
-    const local = elapsed + phaseOffset;
-    const cycle = Math.floor(local / cycleMs);
-    const t = local % cycleMs;
-    const restChance = 0.26 + hash01(seed, 3) * 0.16;
-    const cycleStart = elapsed - t;
-    const ripple = 0.5 - 0.5 * Math.cos((cycleStart / (beatMs * 4) + hash01(seed, 6)) * Math.PI * 2);
-    if (hash01(seed, 20 + cycle) < restChance) {
-      return false;
-    }
-    if (ripple < 0.2 && hash01(seed, 40 + cycle) > 0.58) {
-      return false;
+    let cursor = elapsed + hash01(seed, 1) * 1800;
+    let phrase = 0;
+    let pattern = scaledDancePattern(seed, bpm, phrase);
+    let cycleMs = pattern.reduce((sum, ms) => sum + ms, 0);
+
+    while (cursor >= cycleMs) {
+      cursor -= cycleMs;
+      phrase += 1;
+      pattern = scaledDancePattern(seed, bpm, phrase);
+      cycleMs = pattern.reduce((sum, ms) => sum + ms, 0);
     }
 
-    const offTailMs = 190;
-    const onMs = Math.max(
-      230,
-      Math.min(cycleMs - offTailMs - 40, cycleMs * (0.34 + hash01(seed, 5) * 0.24)),
-    );
-    const maxStart = Math.max(0, cycleMs - offTailMs - onMs);
-    const startMs = hash01(seed, 4) * maxStart;
-    return t >= startMs && t < startMs + onMs;
+    let t = cursor;
+    for (let i = 0; i < pattern.length; i += 1) {
+      if (t < pattern[i]) {
+        return {
+          on: i % 2 === 0,
+          into: t,
+          remaining: pattern[i] - t,
+          duration: pattern[i],
+        };
+      }
+      t -= pattern[i];
+    }
+
+    return { on: false, into: 0, remaining: DANCE_MIN_PULSE_MS, duration: DANCE_MIN_PULSE_MS };
+  }
+
+  function danceTorchOn(now, epoch, bpm, seed) {
+    return danceCursor(now, epoch, bpm, seed).on;
   }
 
   function danceScreenLevel(now, epoch, bpm, seed) {
-    const beatMs = 60000 / Math.max(40, bpm);
-    const elapsed = Math.max(0, now - epoch);
-    const t = elapsed / 1000;
-    const phase = ((elapsed + hash01(seed, 1) * beatMs) % beatMs) / beatMs;
-    const swell = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
-    const shimmer = 0.5 + 0.5 * Math.sin(t * (0.55 + hash01(seed, 7) * 0.7) * Math.PI * 2 + hash01(seed, 8) * Math.PI * 2);
-    const twinkle = Math.pow(
-      0.5 + 0.5 * Math.sin(t * (1.05 + hash01(seed, 9) * 1.15) * Math.PI * 2 + hash01(seed, 10) * Math.PI * 2),
-      2.4,
-    );
-    const ripple = 0.5 - 0.5 * Math.cos((elapsed / (beatMs * 3.4) + hash01(seed, 11)) * Math.PI * 2);
-    const spark = hash01(seed, 50 + Math.floor(elapsed / 180)) > 0.82 ? 0.18 : 0;
-    const level = 0.16 + 0.34 * swell + 0.22 * shimmer + 0.2 * twinkle + 0.16 * ripple + spark;
-    return Math.max(0.12, Math.min(1, level));
+    const cue = danceCursor(now, epoch, bpm, seed);
+    const fadeMs = Math.min(110, Math.max(70, cue.duration * 0.28));
+    const fadeIn = Math.min(1, cue.into / fadeMs);
+    const fadeOut = Math.min(1, cue.remaining / fadeMs);
+    const envelope = Math.min(fadeIn, fadeOut);
+    const warm = 0.9 + 0.1 * (0.5 - 0.5 * Math.cos((now / 240) + hash01(seed, 8) * Math.PI * 2));
+    if (cue.on) {
+      return 0.16 + 0.84 * envelope * warm;
+    }
+    return 0.1 + 0.08 * (1 - envelope);
   }
 
   function renderLights() {
