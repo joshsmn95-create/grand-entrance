@@ -1,7 +1,7 @@
 .console {
   max-width: 720px;
   margin: 0 auto;
-  padding: max(20px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
 }
 
 .top {
@@ -35,8 +35,8 @@ h1 {
   background: var(--bg-elevated);
   border: 1px solid var(--line);
   border-radius: 20px;
-  padding: 16px;
-  margin-bottom: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
 }
 
 .label {
@@ -48,8 +48,8 @@ h1 {
 }
 
 .guest-count {
-  margin: 6px 0 0;
-  font-size: 3.4rem;
+  margin: 4px 0 0;
+  font-size: 2.8rem;
   line-height: 1;
   color: var(--gold-bright);
   font-family: var(--serif);

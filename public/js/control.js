@@ -28,6 +28,27 @@
 
   let tapTimes = [];
   let applyingRemote = false;
+  const dragging = {
+    transition: false,
+    upbeat: false,
+    dance: false,
+    canon: false,
+  };
+
+  function bindDrag(input, key) {
+    const start = () => {
+      dragging[key] = true;
+    };
+    const stop = () => {
+      dragging[key] = false;
+    };
+    input.addEventListener("pointerdown", start);
+    input.addEventListener("pointerup", stop);
+    input.addEventListener("pointercancel", stop);
+    input.addEventListener("keydown", start);
+    input.addEventListener("keyup", stop);
+    input.addEventListener("blur", stop);
+  }
 
   function render() {
     const state = ShowSync.getState();
@@ -43,16 +64,25 @@
     });
 
     applyingRemote = true;
-    transitionSeconds.value = String(state.transitionSeconds);
-    transitionValue.textContent = `${state.transitionSeconds}s`;
-    upbeatBpm.value = String(state.upbeatBpm);
-    upbeatBpmValue.textContent = String(state.upbeatBpm);
-    danceBpm.value = String(state.danceBpm);
-    danceBpmValue.textContent = String(state.danceBpm);
-    canonBpm.value = String(state.canonBpm);
-    canonBpmValue.textContent = String(state.canonBpm);
+    if (!dragging.transition) {
+      transitionSeconds.value = String(state.transitionSeconds);
+      transitionValue.textContent = `${state.transitionSeconds}s`;
+    }
+    if (!dragging.upbeat) {
+      upbeatBpm.value = String(state.upbeatBpm);
+      upbeatBpmValue.textContent = String(state.upbeatBpm);
+    }
+    if (!dragging.dance) {
+      danceBpm.value = String(state.danceBpm);
+      danceBpmValue.textContent = String(state.danceBpm);
+    }
+    if (!dragging.canon) {
+      canonBpm.value = String(state.canonBpm);
+      canonBpmValue.textContent = String(state.canonBpm);
+    }
     if (beatDropLabel) {
-      beatDropLabel.textContent = `Beat Drop (${state.upbeatBpm} BPM)`;
+      const shownBpm = dragging.upbeat ? upbeatBpm.value : state.upbeatBpm;
+      beatDropLabel.textContent = `Beat Drop (${shownBpm} BPM)`;
     }
     applyingRemote = false;
 
@@ -78,6 +108,11 @@
       patch({ mode: button.dataset.mode });
     });
   });
+
+  bindDrag(transitionSeconds, "transition");
+  bindDrag(upbeatBpm, "upbeat");
+  bindDrag(danceBpm, "dance");
+  bindDrag(canonBpm, "canon");
 
   transitionSeconds.addEventListener("input", () => {
     transitionValue.textContent = `${transitionSeconds.value}s`;
