@@ -8,6 +8,9 @@
   const hudOverlay = document.getElementById("hudOverlay");
   const overlayMode = document.getElementById("overlayMode");
   const overlayStatus = document.getElementById("overlayStatus");
+  const torchFallbackReasonEl = document.getElementById("torchFallbackReason");
+  const tryTorchBtn = document.getElementById("tryTorchBtn");
+  const torchVideo = document.getElementById("torchVideo");
 
   const MODE_LABELS = {
     standby: "Standby",
@@ -18,56 +21,320 @@
     blackout: "Blackout",
   };
 
+  const TORCH_TOGGLE_COOLDOWN_MS = 90;
+  const TORCH_FAIL_LIMIT = 5;
+  const TORCH_CAPABILITY_WAIT_MS = 150;
+
   let joined = false;
   let torchTrack = null;
+  let torchStream = null;
   let torchReady = false;
   let torchOn = false;
   let torchBusy = false;
+  let torchFailCount = 0;
+  let lastTorchToggleAt = 0;
+  let torchFallbackReason = "";
+  let torchRetrying = false;
   let wakeLock = null;
   let usingScreenFlash = true;
+
+  function wait(ms) {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  function isAppleMobileBrowser() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      return true;
+    }
+    return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  }
+
+  function stopStream(stream) {
+    if (!stream) {
+      return;
+    }
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch {
+        // Ignore already-ended tracks.
+      }
+    });
+  }
+
+  function releaseTorch() {
+    torchReady = false;
+    torchOn = false;
+    torchBusy = false;
+    torchTrack = null;
+    if (torchVideo) {
+      torchVideo.srcObject = null;
+    }
+    stopStream(torchStream);
+    torchStream = null;
+  }
+
+  function fallbackReasonForFailure(error) {
+    const name = error && error.name ? error.name : "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+      return "Camera permission needed";
+    }
+    if (isAppleMobileBrowser()) {
+      return "Screen flash mode — iPhone browsers don't allow web flashlight";
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError") {
+      return "Back flashlight unavailable on this camera";
+    }
+    return "Camera permission needed";
+  }
+
+  function cameraLabel(device) {
+    return String((device && device.label) || "").toLowerCase();
+  }
+
+  function isFrontCameraLabel(label) {
+    return (
+      label.includes("front") ||
+      label.includes("user") ||
+      label.includes("facing front")
+    );
+  }
+
+  function isPreferredRearLabel(label) {
+    return (
+      label.includes("back") ||
+      label.includes("rear") ||
+      label.includes("environment") ||
+      /(^|[^0-9])0([^0-9]|$)/.test(label)
+    );
+  }
+
+  function rearCameraScore(label) {
+    let score = 0;
+    if (label.includes("back")) score += 8;
+    if (label.includes("rear")) score += 8;
+    if (label.includes("environment")) score += 8;
+    if (/(^|[^0-9])0([^0-9]|$)/.test(label)) score += 3;
+    if (label.includes("ultra")) score -= 2;
+    if (label.includes("tele")) score -= 2;
+    return score;
+  }
+
+  async function keepTorchVideoPlaying() {
+    if (!torchVideo) {
+      return;
+    }
+    torchVideo.muted = true;
+    torchVideo.playsInline = true;
+    torchVideo.setAttribute("playsinline", "");
+    torchVideo.setAttribute("muted", "");
+    try {
+      await torchVideo.play();
+    } catch {
+      // Android may reject the first play() until the stream is attached.
+    }
+  }
+
+  async function attachStreamToHiddenVideo(stream) {
+    if (!torchVideo) {
+      return;
+    }
+    torchVideo.srcObject = stream;
+    await keepTorchVideoPlaying();
+    await wait(TORCH_CAPABILITY_WAIT_MS);
+  }
+
+  async function probeTorch(track) {
+    const capabilities =
+      track.getCapabilities && typeof track.getCapabilities === "function"
+        ? track.getCapabilities()
+        : {};
+    const reportsTorch = Boolean(capabilities && capabilities.torch);
+
+    try {
+      await track.applyConstraints({ advanced: [{ torch: true }] });
+      try {
+        await track.applyConstraints({ advanced: [{ torch: false }] });
+      } catch {
+        // Turning the LED back off can fail on some devices after a successful on.
+      }
+      return true;
+    } catch {
+      return reportsTorch;
+    }
+  }
+
+  async function testStreamForTorch(stream) {
+    const track = stream.getVideoTracks()[0];
+    const settings = track && track.getSettings ? track.getSettings() : {};
+    const deviceId = settings.deviceId || "";
+
+    if (!track) {
+      stopStream(stream);
+      return { ok: false, deviceId };
+    }
+
+    await attachStreamToHiddenVideo(stream);
+    const works = await probeTorch(track);
+    if (!works) {
+      if (torchVideo && torchVideo.srcObject === stream) {
+        torchVideo.srcObject = null;
+      }
+      stopStream(stream);
+      return { ok: false, deviceId };
+    }
+
+    return { ok: true, stream, track, deviceId };
+  }
+
+  function adoptTorch(result) {
+    torchStream = result.stream;
+    torchTrack = result.track;
+    torchReady = true;
+    torchOn = false;
+    torchBusy = false;
+    torchFailCount = 0;
+    lastTorchToggleAt = 0;
+    usingScreenFlash = false;
+    torchFallbackReason = "";
+    keepTorchVideoPlaying();
+  }
+
+  async function listRearCameras(triedIds) {
+    if (!navigator.mediaDevices.enumerateDevices) {
+      return [];
+    }
+    let devices = [];
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch {
+      return [];
+    }
+
+    return devices
+      .filter((device) => device.kind === "videoinput" && device.deviceId)
+      .filter((device) => !triedIds.has(device.deviceId))
+      .filter((device) => !isFrontCameraLabel(cameraLabel(device)))
+      .sort((left, right) => {
+        const leftLabel = cameraLabel(left);
+        const rightLabel = cameraLabel(right);
+        const leftPreferred = isPreferredRearLabel(leftLabel) ? 1 : 0;
+        const rightPreferred = isPreferredRearLabel(rightLabel) ? 1 : 0;
+        if (leftPreferred !== rightPreferred) {
+          return rightPreferred - leftPreferred;
+        }
+        return rearCameraScore(rightLabel) - rearCameraScore(leftLabel);
+      });
+  }
+
+  async function enableTorch() {
+    torchFallbackReason = "";
+    releaseTorch();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      torchFallbackReason = isAppleMobileBrowser()
+        ? "Screen flash mode — iPhone browsers don't allow web flashlight"
+        : "This browser cannot use the back flashlight";
+      return false;
+    }
+
+    const triedIds = new Set();
+    let permissionError = null;
+
+    try {
+      const firstStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } },
+      });
+      const firstResult = await testStreamForTorch(firstStream);
+      if (firstResult.deviceId) {
+        triedIds.add(firstResult.deviceId);
+      }
+      if (firstResult.ok) {
+        adoptTorch(firstResult);
+        return true;
+      }
+    } catch (error) {
+      permissionError = error;
+      torchFallbackReason = fallbackReasonForFailure(error);
+      return false;
+    }
+
+    const rearCameras = await listRearCameras(triedIds);
+    for (const device of rearCameras) {
+      triedIds.add(device.deviceId);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { deviceId: { exact: device.deviceId } },
+        });
+        const result = await testStreamForTorch(stream);
+        if (result.ok) {
+          adoptTorch(result);
+          return true;
+        }
+      } catch {
+        // Try the next rear camera on multi-lens Android phones.
+      }
+    }
+
+    if (torchVideo) {
+      torchVideo.srcObject = null;
+    }
+
+    if (permissionError) {
+      torchFallbackReason = fallbackReasonForFailure(permissionError);
+    } else if (isAppleMobileBrowser()) {
+      torchFallbackReason = "Screen flash mode — iPhone browsers don't allow web flashlight";
+    } else {
+      torchFallbackReason = "Back flashlight unavailable on this camera";
+    }
+    return false;
+  }
+
+  function fallBackToScreenFlash(reason) {
+    releaseTorch();
+    usingScreenFlash = true;
+    torchFallbackReason = reason;
+    if (joined) {
+      updateHud();
+    }
+  }
 
   function setTorch(on) {
     if (!torchReady || !torchTrack || torchBusy || torchOn === on) {
       return;
     }
+
+    const now = performance.now();
+    if (now - lastTorchToggleAt < TORCH_TOGGLE_COOLDOWN_MS) {
+      return;
+    }
+
     torchBusy = true;
+    lastTorchToggleAt = now;
     torchTrack
       .applyConstraints({ advanced: [{ torch: on }] })
       .then(() => {
         torchOn = on;
+        torchFailCount = 0;
       })
       .catch(() => {
-        torchReady = false;
-        usingScreenFlash = true;
+        torchFailCount += 1;
+        if (torchFailCount >= TORCH_FAIL_LIMIT) {
+          fallBackToScreenFlash(
+            isAppleMobileBrowser()
+              ? "Screen flash mode — iPhone browsers don't allow web flashlight"
+              : "Back flashlight stopped responding",
+          );
+        }
       })
       .finally(() => {
         torchBusy = false;
       });
-  }
-
-  async function enableTorch() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return false;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "environment" } },
-      });
-      const track = stream.getVideoTracks()[0];
-      const capabilities = track.getCapabilities ? track.getCapabilities() : {};
-      if (!capabilities.torch) {
-        track.stop();
-        stream.getTracks().forEach((item) => item.stop());
-        return false;
-      }
-      torchTrack = track;
-      torchReady = true;
-      usingScreenFlash = false;
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   async function enableWakeLock() {
@@ -84,6 +351,9 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && joined) {
       enableWakeLock();
+      if (torchReady) {
+        keepTorchVideoPlaying();
+      }
     }
   });
 
@@ -100,10 +370,10 @@
 
   function strobeOn(now, epoch, bpm) {
     const beatMs = 60000 / bpm;
-    const pulseMs = beatMs / 4;
+    const pulseMs = beatMs / 2;
     const elapsed = Math.max(0, now - epoch);
     const phase = elapsed % pulseMs;
-    return phase < pulseMs * 0.42;
+    return phase < pulseMs * 0.48;
   }
 
   function breatheLevel(now, epoch, bpm) {
@@ -179,6 +449,31 @@
     syncLine.textContent = syncText;
     overlayMode.textContent = modeText;
     overlayStatus.textContent = `${statusText} · ${syncText}`;
+
+    const showRetry = joined && usingScreenFlash;
+    if (torchFallbackReasonEl) {
+      torchFallbackReasonEl.textContent = torchFallbackReason;
+      torchFallbackReasonEl.classList.toggle("hidden", !showRetry || !torchFallbackReason);
+    }
+    if (tryTorchBtn) {
+      tryTorchBtn.classList.toggle("hidden", !showRetry);
+      tryTorchBtn.disabled = torchRetrying;
+      tryTorchBtn.textContent = torchRetrying
+        ? "Trying back flashlight…"
+        : "Try Back Flashlight";
+    }
+  }
+
+  async function retryBackFlashlight() {
+    if (torchRetrying) {
+      return;
+    }
+    torchRetrying = true;
+    updateHud();
+    const torchOk = await enableTorch();
+    usingScreenFlash = !torchOk;
+    torchRetrying = false;
+    updateHud();
   }
 
   joinBtn.addEventListener("click", async () => {
@@ -192,6 +487,18 @@
     livePanel.classList.remove("hidden");
     hudOverlay.classList.remove("hidden");
     updateHud();
+  });
+
+  if (tryTorchBtn) {
+    tryTorchBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryBackFlashlight();
+    });
+  }
+
+  window.addEventListener("pagehide", () => {
+    releaseTorch();
   });
 
   ShowSync.onChange(updateHud);

@@ -12,9 +12,21 @@
   </head>
   <body>
     <div id="flash" class="flash" aria-hidden="true"></div>
+    <video
+      id="torchVideo"
+      autoplay
+      muted
+      playsinline
+      aria-hidden="true"
+      style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"
+    ></video>
     <div id="hudOverlay" class="hud-overlay hidden" aria-live="polite">
       <p id="overlayMode" class="overlay-mode">Standby</p>
       <p id="overlayStatus" class="overlay-status">Synced with the ballroom</p>
+      <p id="torchFallbackReason" class="torch-fallback-reason hidden"></p>
+      <button id="tryTorchBtn" class="try-torch-btn hidden" type="button">
+        Try Back Flashlight
+      </button>
     </div>
 
     <main class="stage" id="stage">
